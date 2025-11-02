@@ -14,12 +14,14 @@ type Player struct {
     Name  string
     PosX  int
     PosY  int
+    SequenceNumber uint64
 }
 
 type CreatePlayerRequest struct {
     Name  string
     PosX  int
     PosY  int
+    SequenceNumber uint64
 }
 
 type GetPlayerRequest struct {
@@ -30,6 +32,7 @@ type PostPlayerPositionRequest struct {
 	ID	 int
 	PosX int
 	PosY int
+    SequenceNumber uint64
 }
 
 type PlayerService struct {
@@ -38,9 +41,25 @@ type PlayerService struct {
     nextID int
 }
 
+// Armazena o último SequenceNumber usado para este jogador (key = Name)
+var lastCreateSeq = make(map[string]uint64)
 func (s *PlayerService) CreatePlayer(req *CreatePlayerRequest, resp *Player) error {
     s.mu.Lock()
     defer s.mu.Unlock()
+
+    // Se já processamos esse SequenceNumber, retorna o mesmo jogador (idempotência)
+    if lastSeq, ok := lastCreateSeq[req.Name]; ok && req.SequenceNumber <= lastSeq {
+        // Retornar o player já existente (mesmo Name)
+        for _, p := range s.players {
+            if p.Name == req.Name {
+                *resp = p
+                return nil
+            }
+        }
+    }
+
+    // Atualiza controle
+    lastCreateSeq[req.Name] = req.SequenceNumber
 
     s.nextID++
     player := Player{ID: s.nextID, Name: req.Name, PosX: req.PosX, PosY: req.PosY}
@@ -54,6 +73,12 @@ func (s *PlayerService) UpdatePlayerPosition(req *PostPlayerPositionRequest, _ *
     defer s.mu.Unlock()
 
     player := s.players[req.ID]
+
+    if req.SequenceNumber <= player.SequenceNumber {
+        return nil
+    }
+
+    player.SequenceNumber = req.SequenceNumber
     player.PosX = req.PosX
     player.PosY = req.PosY
 
